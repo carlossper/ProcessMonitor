@@ -1,68 +1,26 @@
-﻿using CommandLine;
+using CommandLine;
 using NLog;
-using System;
-using System.Threading;
-using System.Threading.Tasks;
 
-namespace ProcessMonitor
+namespace ProcessMonitor;
+
+public class Program
 {
-    public class Program
+    public static async Task<int> Main(string[] args)
     {
-        private static Logger logger = LogManager.GetCurrentClassLogger();
+        CmdOptions? options = null;
+        Parser.Default.ParseArguments<CmdOptions>(args).WithParsed(value => options = value);
+        if (options is null || !options.ValidateOptions()) return 1;
 
-        /// <summary>
-        /// I honestly think I may have over engineered this but...
-        /// I wanted to ensure proper console application exit occurred
-        /// Even when waiting for the polling intervals.
-        /// </summary>
-        public static async Task Main(string[] args)
+        using var cts = new CancellationTokenSource();
+        ConsoleCancelEventHandler handler = (_, e) => { e.Cancel = true; cts.Cancel(); };
+        Console.CancelKeyPress += handler;
+        try
         {
-            CmdOptions options = null;
-
-            Parser.Default.ParseArguments<CmdOptions>(args)
-                .WithParsed(parsedOptions =>
-                {
-                    options = parsedOptions;
-                })
-                .WithNotParsed(errors =>
-                {
-                    Console.WriteLine("Error parsing command-line arguments:");
-                    foreach (var error in errors)
-                    {
-                        Console.WriteLine(error);
-                    }
-                });
-
-            if (options == null || !options.ValidateOptions())
-            {
-                Console.WriteLine("Invalid arguments. Please check the provided values.");
-                return;
-            }
-
-            CancellationTokenSource cancellationTokenSource = new CancellationTokenSource();
-
-            var monitoringTask = new MonitoringService(logger)
-                .MonitorProcessAsync(options.ProcessName, options.MaxLifetime, options.MonitoringFrequency, cancellationTokenSource.Token);
-
-            try
-            {
-                while (!monitoringTask.IsCompleted)
-                {
-                    if (Console.KeyAvailable && Console.ReadKey(true).Key == ConsoleKey.Q)
-                    {
-                        //Cancel monitoring task when q is pressed
-                        cancellationTokenSource.Cancel();
-                        break;
-                    }
-
-                    //We don't need ultra fast reponsiveness here 
-                    await Task.Delay(50);
-                }
-            }
-            finally
-            {
-                await monitoringTask; //Always make sure the monitoring task is termianated
-            }
+            Console.WriteLine("Monitoring. Press Ctrl+C to stop.");
+            await new MonitoringService(LogManager.GetCurrentClassLogger()).MonitorProcessAsync(
+                options.ProcessName, options.MaxLifetime, options.MonitoringFrequency, cts.Token);
+            return 0;
         }
+        finally { Console.CancelKeyPress -= handler; }
     }
 }

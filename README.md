@@ -1,23 +1,17 @@
-## ProcessMonitor
-Basic console app for Process monitoring written in C#, targeting .NET6.
+# ProcessMonitor
 
+A .NET 10 console application that polls for processes by name and terminates those older than a specified lifetime. It matches **every** process with that name that the current user can access; use a unique test process name when experimenting.
 
-### Features
+## Quickstart
 
-- **Process Monitoring:** Keep an eye on the execution time of specified processes.
-- **Automatic Termination:** Kill processes exceeding a specified maximum lifetime.
-- **User-Friendly:** Simple command-line interface for easy configuration.
+Install the .NET 10 SDK, then from the repository root:
 
-### Usage
+```sh
+dotnet restore ProcessMonitor.sln
+dotnet test ProcessMonitor.sln
+dotnet run --project ProcessMonitorSrc -- --processName example --maxLifetime 1 --monitoringFrequency 0.5
+```
 
-1. Build and run the solution using Visual Studio or your preferred IDE.
-2. Follow the on-screen instructions to input process details.
-3. Press 'Q' anytime to stop monitoring.
+Both times are in minutes. The maximum lifetime can be zero; the polling interval must be positive (at least one millisecond). Press Ctrl+C to stop. A process can exit between inspection and termination; the monitor handles that race and continues polling. Permission errors are logged. Polling is approximate, not a hard deadline.
 
-### Configuration
-
-Adjust settings like process name, max lifetime, and monitoring frequency through the command line.
-
-Example:
-```bash
-dotnet run --processName notepad --maxLifetime 1 --monitoringFrequency 0.5
+The automated termination test starts its own uniquely named child process on Unix. No existing application is used as a test target.

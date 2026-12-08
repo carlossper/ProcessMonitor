@@ -1,67 +1,42 @@
-﻿using Moq;
-using NLog;
 using System.Diagnostics;
+using Moq;
+using NLog;
 
-namespace ProcessMonitor.Tests
+namespace ProcessMonitor.Tests;
+
+public class MonitoringServiceTests
 {
-    [TestFixture]
-    public class MonitoringServiceTests
+    [Test]
+    public async Task CancellationInterruptsPollingDelay()
     {
-        private Mock<ILogger> loggerMock;
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
+        var task = new MonitoringService(Mock.Of<ILogger>()).MonitorProcessAsync(Guid.NewGuid().ToString(), 1, 1, cts.Token);
+        Assert.That(await Task.WhenAny(task, Task.Delay(3000)), Is.SameAs(task));
+        await task;
+    }
 
-        [SetUp]
-        public void Setup()
+    [Test]
+    public async Task TerminatesOwnedChildAfterLifetime()
+    {
+        if (OperatingSystem.IsWindows()) Assert.Ignore("This test uses a private copy of the Unix sleep executable.");
+        var dir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var executable = Path.Combine(dir, "pm" + Guid.NewGuid().ToString("N")[..8]);
+        File.Copy("/bin/sleep", executable);
+        try
         {
-            // Setting up a mock logger for testing
-            loggerMock = new Mock<ILogger>();
-        }
-
-        [TestCase("notepad", 0.01, 0.05)]
-        [TestCase("explorer", 0.01, 0.05)]
-        public async Task MonitorProcessAsync_StartProcessAndHandleLifetimeExceeded_ShouldKillProcess(string processName, double maxLifetime, double pollingFrequency)
-        {
-            // Arrange
-            int processId = await RunAndVerifyMonitoring(processName, maxLifetime, pollingFrequency, 10000);
-
-            // Act
-            await Task.Delay(5000); // Allow time for the monitoring task to execute
-
-            // Assert
-            VerifyProcessKilled(processId);
-        }
-
-        private async Task<int> RunAndVerifyMonitoring(string processName, double maxLifetime, double pollingFrequency, int cancellationDelay)
-        {
-            // Arrange
-            Process process = Process.Start(processName);
-            Assert.IsNotNull(process, $"Failed to start the process: {processName}");
-
-            int processId = process.Id;
-
-            using (CancellationTokenSource cancellationTokenSource = new CancellationTokenSource(cancellationDelay))
+            using var child = Process.Start(executable, "30")!;
+            try
             {
-                // Act
-                var monitoringService = new MonitoringService(loggerMock.Object);
-                await Task.WhenAll(monitoringService.MonitorProcessAsync(processName, maxLifetime, pollingFrequency, cancellationTokenSource.Token), Task.Delay(5000));
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                var monitor = new MonitoringService(Mock.Of<ILogger>()).MonitorProcessAsync(Path.GetFileName(executable), 0, 0.001, cts.Token);
+                await child.WaitForExitAsync(cts.Token);
+                cts.Cancel();
+                await monitor;
+                Assert.That(child.ExitCode, Is.Not.EqualTo(0));
             }
-
-            // Cleanup: Ensure the process is terminated after monitoring
-            process?.Kill();
-            process?.WaitForExit();
-
-            return processId;
+            finally { if (!child.HasExited) { child.Kill(); await child.WaitForExitAsync(); } }
         }
-
-        private void VerifyExitMessageLogged(int processId)
-        {
-            // Assert
-            loggerMock.Verify(logger => logger.Info($"PID: {processId} has exited before our last polling operation."), Times.Once);
-        }
-
-        private void VerifyProcessKilled(int processId)
-        {
-            // Assert
-            loggerMock.Verify(logger => logger.Info($"PID: {processId} was killed."), Times.Once);
-        }
+        finally { Directory.Delete(dir, true); }
     }
 }

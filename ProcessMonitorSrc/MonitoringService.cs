@@ -1,88 +1,41 @@
-﻿using NLog;
+using NLog;
 using System.ComponentModel;
 using System.Diagnostics;
 
-namespace ProcessMonitor
+namespace ProcessMonitor;
+
+public class MonitoringService(ILogger logger)
 {
-    public class MonitoringService
+    public async Task MonitorProcessAsync(string processName, double maxLifetimeInMinutes, double pollingFrequencyInMinutes, CancellationToken cancellationToken)
     {
-        private readonly ILogger logger;
-
-        public MonitoringService(ILogger logger)
+        try
         {
-            this.logger = logger;
-        }
-
-        /// <summary>
-        /// Monitors all <paramref name="processName"/> for execution time over <paramref name="maxLifetimeInMinutes"/>.
-        /// Monitoring is done with an interval of <paramref name="pollingFrequencyInMinutes"/>
-        /// </summary>
-        /// <param name="processName"/>
-        /// <param name="maxLifetimeInMinutes"/>
-        /// <param name="pollingFrequencyInMinutes">The interval between monitoring operations.</param>
-        /// <param name="cancellationToken"/>
-        /// <returns>Process monitoring Task</returns>
-        public async Task MonitorProcessAsync(string processName, double maxLifetimeInMinutes, double pollingFrequencyInMinutes, CancellationToken cancellationToken)
-        {
-            try
+            while (!cancellationToken.IsCancellationRequested)
             {
-                while (!cancellationToken.IsCancellationRequested)
+                foreach (var process in Process.GetProcessesByName(processName))
                 {
-                    //Ensure all polling operations check processes created in the meantime
-                    Process[] allProcessesByName = Process.GetProcessesByName(processName);
-
-                    foreach (var process in allProcessesByName)
+                    using (process)
                     {
-                        if (!process.HasExited)
+                        try
                         {
-                            HandleProcessExit(maxLifetimeInMinutes, process);
+                            var id = process.Id;
+                            if (!process.HasExited && (DateTime.Now - process.StartTime).TotalMinutes > maxLifetimeInMinutes)
+                            {
+                                process.Kill();
+                                logger.Info($"PID: {id} was killed.");
+                            }
                         }
-                        else
-                        {
-                            logger.Info($"PID: {process.Id} has exited before our last polling operation.");
-                        }
+                        catch (InvalidOperationException) { logger.Info("A process exited during inspection."); }
+                        catch (Win32Exception e) { logger.Warn($"Could not inspect or terminate a process: {e.Message}"); }
+                        catch (NotSupportedException e) { logger.Warn($"Could not inspect a process: {e.Message}"); }
                     }
-
-                    //Delay asynchronously to allow cancellation between polling operations
-                    await Task.Delay(TimeSpan.FromMinutes(pollingFrequencyInMinutes), cancellationToken);
                 }
-            }
-            catch (TaskCanceledException)
-            {
-                logger.Info("Monitoring task was canceled by pressing 'Q'.");
+                await Task.Delay(TimeSpan.FromMinutes(pollingFrequencyInMinutes), cancellationToken);
             }
         }
-
-        /// <summary>
-        /// Handles <paramref name="process"/> exit after <paramref name="maxLifetimeInMinutes"/>
-        /// </summary>
-        /// <param name="maxLifetimeInMinutes"/>
-        /// <param name="process"/>
-        private void HandleProcessExit(double maxLifetimeInMinutes, Process process)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            if ((DateTime.Now - process.StartTime).TotalMinutes > maxLifetimeInMinutes)
-            {
-                try
-                {
-                    logger.Info($"PID: {process.Id} was killed.");
-                    process.Kill();
-                }
-                catch (Win32Exception e)
-                {
-                    HandleWin32Exception(e, process.Id);
-                }
-            }
-        }
-
-        /// <summary>
-        /// Specifically handles Win32 Exceptions that are thrown by Kill() implementation.
-        /// </summary>
-        /// <param name="ex"/>
-        /// <param name="processId"/>
-        private void HandleWin32Exception(Win32Exception e, int processId)
-        {
-            logger.Error($"Error killing process with ID {processId}: {e.Message}");
-            logger.Error($"Win32 Error Code: {e.NativeErrorCode}");
+            logger.Info("Monitoring stopped.");
         }
     }
 }

@@ -1,21 +1,23 @@
-﻿namespace ProcessMonitor.Tests
+using CommandLine;
+
+namespace ProcessMonitor.Tests;
+
+public class ParseArgumentsTests
 {
-    [TestFixture]
-    public class ParseArgumentsTests
+    [TestCase(-1, 1, false)]
+    [TestCase(0, 0, false)]
+    [TestCase(0, -1, false)]
+    [TestCase(0, 0.01, true)]
+    public void ValidatesIntervals(double lifetime, double interval, bool expected)
     {
-        [TestCase(-5, 1, false)]
-        [TestCase(5, -1, false)]
-        [TestCase(5, 1, true)]
-        public void ValidateOptions_ShouldReturnExpectedResult(int maxLifetime, int monitoringFrequency, bool expectedResult)
-        {
-            // Arrange
-            var cmdOptions = new CmdOptions { MaxLifetime = maxLifetime, MonitoringFrequency = monitoringFrequency };
+        Assert.That(new CmdOptions { ProcessName = "test", MaxLifetime = lifetime, MonitoringFrequency = interval }.ValidateOptions(), Is.EqualTo(expected));
+    }
 
-            // Act
-            var result = cmdOptions.ValidateOptions();
-
-            // Assert
-            Assert.AreEqual(expectedResult, result);
-        }
+    [Test]
+    public void DocumentedFlagsParse()
+    {
+        CmdOptions? options = null;
+        Parser.Default.ParseArguments<CmdOptions>(new[] { "--processName", "example", "--maxLifetime", "1", "--monitoringFrequency", "0.5" }).WithParsed(x => options = x);
+        Assert.That(options?.ValidateOptions(), Is.True);
     }
 }
